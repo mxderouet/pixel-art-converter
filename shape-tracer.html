@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Shape Tracer</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' fill='%23111'/><rect x='2' y='2' width='12' height='12' fill='none' stroke='%233498db' stroke-width='2'/><circle cx='8' cy='8' r='3' fill='%23f39c12'/></svg>">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="shape-tracer/tracer.css">
+</head>
+<body class="tracer">
+  <div class="tracer-app">
+    <header>
+      <h1>Shape Tracer</h1>
+      <a href="index.html" class="nav">← Pixel Art Converter</a>
+    </header>
+
+    <div id="upload-zone" class="upload-zone">
+      <input type="file" id="file-input" accept="image/*" hidden>
+      <p>Drop line art here or <span class="link">click to upload</span></p>
+    </div>
+
+    <div id="workspace" class="hidden">
+      <div class="toolbar">
+        <div class="group" id="tools">
+          <button data-tool="select" class="active" title="Select / move (V)">Select</button>
+          <button data-tool="rect" title="Rectangle (R)">Rect</button>
+          <button data-tool="rrect" title="Rounded rectangle (U)">Rounded</button>
+          <button data-tool="ellipse" title="Ellipse (E)">Ellipse</button>
+          <button data-tool="polygon" title="Polygon: click points, Enter or double-click to close (P)">Polygon</button>
+          <button data-tool="polyline" title="Line: click the start, then the end (L)">Line</button>
+          <button id="finish-btn" class="primary hidden" title="Finish the polygon (Enter)">Finish</button>
+          <span id="draft-hint" class="hint hidden">click to add points · click the first point, double-click, Enter or Finish to end · Esc cancels</span>
+        </div>
+        <div class="group">
+          <label>Threshold <input type="range" id="threshold" min="40" max="230" value="128"></label>
+          <label>Min area <input type="number" id="min-area" min="1" max="500" value="12"></label>
+          <button id="trace-btn" class="primary">Auto-trace</button>
+          <button id="clear-btn">Clear</button>
+          <button id="undo-btn" title="Ctrl+Z">Undo</button>
+        </div>
+        <div class="group">
+          <label>Reference <input type="range" id="opacity" min="0" max="100" value="45"></label>
+          <label><input type="checkbox" id="snap" checked> Snap</label>
+          <button id="change-btn">Change image</button>
+        </div>
+      </div>
+
+      <div class="panes">
+        <div class="pane">
+          <div class="pane-title">Editor <span class="hint">drag shapes and handles · double-click an edge to add a point · right-click a point to remove it · Del removes · arrows nudge</span></div>
+          <canvas id="editor"></canvas>
+        </div>
+
+        <div class="side">
+          <div class="pane">
+            <div class="pane-title">Pixel preview</div>
+            <div class="size-row">
+              <label>W <input type="number" id="target-w" min="1" max="512" value="64"></label>
+              <label>H <input type="number" id="target-h" min="1" max="512" value="64"></label>
+              <label><input type="checkbox" id="lock-aspect" checked> Keep aspect</label>
+            </div>
+            <canvas id="preview"></canvas>
+            <button id="png-btn">Download PNG</button>
+          </div>
+
+          <div class="pane" id="props">
+            <div class="pane-title">Selected shape <span id="props-type"></span></div>
+            <div id="props-empty" class="hint">Nothing selected.</div>
+            <div id="props-body" class="hidden">
+              <label>Fill <input type="color" id="fill-color"></label>
+              <label><input type="checkbox" id="fill-none"> none</label>
+              <label>Outline <input type="color" id="stroke-color"></label>
+              <label><input type="checkbox" id="stroke-none"> none</label>
+              <label id="radius-row">Corner <input type="range" id="radius" min="0" max="50" value="4"></label>
+              <div class="btn-row">
+                <button id="front-btn">To front</button>
+                <button id="back-btn">To back</button>
+                <button id="delete-btn">Delete</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="pane">
+            <div class="pane-title">Phaser code</div>
+            <label>Function <input type="text" id="fn-name" value="_drawPiece" spellcheck="false"></label>
+            <textarea id="code" readonly spellcheck="false"></textarea>
+            <button id="copy-btn">Copy code</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="shape-tracer/editor.js"></script>
+</body>
+</html>
