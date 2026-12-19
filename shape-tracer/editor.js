@@ -1,4 +1,5 @@
 import { traceImage } from './trace.js';
+import { cleanLines, MAX_SIDE } from './clean.js';
 import { rasterize } from './raster.js';
 import { toPhaserCode } from './codegen.js';
 import {
@@ -11,7 +12,9 @@ const editor = $('editor'), ctx = editor.getContext('2d');
 const preview = $('preview'), pctx = preview.getContext('2d');
 const DEFAULT_FILL = '#d0d0d0', DEFAULT_STROKE = '#1a1a1a';
 
-let img = null, imgData = null;
+// srcData: the upload (scaled down to MAX_SIDE); imgData / ref: what is traced
+// and shown under the editor (the cleaned lines, or the upload as is).
+let srcData = null, imgData = null, ref = null;
 let shapes = [], sel = -1, tool = 'select';
 let history = [];
 let scale = 1, cursor = null;
@@ -32,31 +35,130 @@ uploadZone.addEventListener('drop', e => {
   if (f && f.type.startsWith('image/')) loadFile(f);
 });
 fileInput.addEventListener('change', () => fileInput.files[0] && loadFile(fileInput.files[0]));
+// Ctrl+V: paste an image from the clipboard (replaces the current one).
+document.addEventListener('paste', e => {
+  if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+  const item = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith('image/'));
+  if (!item) return;
+  e.preventDefault();
+  loadFile(item.getAsFile());
+});
 $('change-btn').addEventListener('click', () => {
   $('workspace').classList.add('hidden');
   uploadZone.classList.remove('hidden');
   fileInput.value = '';
+  localStorage.removeItem(STORE + '.image');
 });
 
 function loadFile(file) {
   const url = URL.createObjectURL(file);
+  const name = '_draw' + (file.name || 'pasted').replace(/\.[^.]+$/, '').replace(/(^|[^a-z0-9])([a-z0-9])/gi, (_, __, ch) => ch.toUpperCase());
+  loadURL(url, name, () => URL.revokeObjectURL(url));
+}
+
+function loadURL(url, fnName, done) {
   const image = new Image();
   image.onload = () => {
-    img = image;
+    done?.();
+    const k = Math.min(1, MAX_SIDE / Math.max(image.naturalWidth, image.naturalHeight));
     const c = document.createElement('canvas');
-    c.width = img.naturalWidth; c.height = img.naturalHeight;
+    c.width = Math.max(1, Math.round(image.naturalWidth * k));
+    c.height = Math.max(1, Math.round(image.naturalHeight * k));
     const cx = c.getContext('2d');
-    cx.drawImage(img, 0, 0);
-    imgData = cx.getImageData(0, 0, c.width, c.height);
-    $('fn-name').value = '_draw' + file.name.replace(/\.[^.]+$/, '').replace(/(^|[^a-z0-9])([a-z0-9])/gi, (_, __, ch) => ch.toUpperCase());
-    uploadZone.classList.add('hidden');
-    $('workspace').classList.remove('hidden');
-    history = [];
-    layout();
-    autoTrace(false);
+    cx.drawImage(image, 0, 0, c.width, c.height);
+    srcData = cx.getImageData(0, 0, c.width, c.height);
+    $('fn-name').value = fnName;
+    remember();
+    start();
   };
   image.src = url;
 }
+
+function start() {
+  prepare();
+  uploadZone.classList.add('hidden');
+  $('workspace').classList.remove('hidden');
+  history = [];
+  layout();
+  autoTrace(false);
+}
+
+// Rotate the upload 90 degrees (dir -1 = left / counter-clockwise, 1 = right).
+function rotate(dir) {
+  if (!srcData) return;
+  const { width: w, height: h } = srcData;
+  const src = document.createElement('canvas');
+  src.width = w; src.height = h;
+  src.getContext('2d').putImageData(srcData, 0, 0);
+  const c = document.createElement('canvas');
+  c.width = h; c.height = w;
+  const cx = c.getContext('2d');
+  cx.translate(h / 2, w / 2);
+  cx.rotate(dir * Math.PI / 2);
+  cx.drawImage(src, -w / 2, -h / 2);
+  srcData = cx.getImageData(0, 0, h, w);
+  remember();
+  start();
+}
+$('rot-left').addEventListener('click', () => rotate(-1));
+$('rot-right').addEventListener('click', () => rotate(1));
+
+// ── Session memory: last image + settings survive a reload ──────────────────
+
+const STORE = 'shapeTracer.v1';
+const SETTINGS = ['clean', 'ink', 'smooth', 'line-width', 'threshold', 'min-area', 'opacity', 'target-w', 'target-h', 'fn-name'];
+
+function remember() {
+  try {
+    const c = document.createElement('canvas');
+    c.width = srcData.width; c.height = srcData.height;
+    c.getContext('2d').putImageData(srcData, 0, 0);
+    localStorage.setItem(STORE + '.image', c.toDataURL('image/png'));
+  } catch { /* storage full or unavailable: just don't remember */ }
+  saveSettings();
+}
+
+function saveSettings() {
+  const s = {};
+  for (const id of SETTINGS) s[id] = $(id).type === 'checkbox' ? $(id).checked : $(id).value;
+  try { localStorage.setItem(STORE + '.settings', JSON.stringify(s)); } catch { /* ignore */ }
+}
+for (const id of SETTINGS) $(id).addEventListener('change', saveSettings);
+
+function restore() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE + '.settings') || '{}');
+    for (const [id, v] of Object.entries(s)) {
+      if (!$(id)) continue;
+      if ($(id).type === 'checkbox') $(id).checked = v; else $(id).value = v;
+    }
+  } catch { /* ignore */ }
+  const img = localStorage.getItem(STORE + '.image');
+  if (img) loadURL(img, $('fn-name').value);
+}
+
+// Build the traced image (cleaned or not) and the reference canvas from it.
+function prepare() {
+  if (!srcData) return;
+  const { width: w, height: h } = srcData;
+  imgData = $('clean').checked
+    ? new ImageData(cleanLines(srcData.data, w, h, {
+        ink: +$('ink').value,
+        lineWidth: Math.max(1, +$('line-width').value || 1),
+        tolerance: +$('smooth').value,
+      }), w, h)
+    : srcData;
+  ref = document.createElement('canvas');
+  ref.width = w; ref.height = h;
+  ref.getContext('2d').putImageData(imgData, 0, 0);
+}
+
+function recleanAndTrace() {
+  if (!srcData) return;
+  prepare();
+  autoTrace();
+}
+for (const id of ['clean', 'ink', 'smooth', 'line-width']) $(id).addEventListener('change', recleanAndTrace);
 
 // ── History ──────────────────────────────────────────────────────────────────
 
@@ -112,12 +214,12 @@ function setDraft(d) {
 // ── Editor canvas ────────────────────────────────────────────────────────────
 
 function layout() {
-  if (!img) return;
+  if (!ref) return;
   const maxW = Math.max(200, editor.parentElement.clientWidth - 20);
   const maxH = Math.max(300, window.innerHeight - 220);
-  scale = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight, 8);
-  editor.width = Math.round(img.naturalWidth * scale);
-  editor.height = Math.round(img.naturalHeight * scale);
+  scale = Math.min(maxW / ref.width, maxH / ref.height, 8);
+  editor.width = Math.round(ref.width * scale);
+  editor.height = Math.round(ref.height * scale);
   draw();
 }
 window.addEventListener('resize', layout);
@@ -139,12 +241,12 @@ function tracePath(pts, closed) {
 }
 
 function draw() {
-  if (!img) return;
+  if (!ref) return;
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, editor.width, editor.height);
   ctx.imageSmoothingEnabled = false;
   ctx.globalAlpha = +$('opacity').value / 100;
-  ctx.drawImage(img, 0, 0, editor.width, editor.height);
+  ctx.drawImage(ref, 0, 0, editor.width, editor.height);
   ctx.globalAlpha = 1;
 
   shapes.forEach((s, i) => {
@@ -309,7 +411,7 @@ function finishDraft() {
 }
 
 document.addEventListener('keydown', e => {
-  if (!img || ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+  if (!ref || ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
   if (e.key === 'Enter' && draft) { e.preventDefault(); finishDraft(); return; }
   if (e.key === 'Escape') { sel = -1; setTool('select'); changed(); return; }
@@ -464,3 +566,6 @@ function changed() {
   renderPreview();
   renderCode();
 }
+
+// Bring back the last image and settings after a reload.
+restore();
