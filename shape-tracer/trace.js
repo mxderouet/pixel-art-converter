@@ -85,7 +85,7 @@ function fillHoles(m, w, h) {
 }
 
 // Grow by a round (Euclidean) disk so circles stay circular.
-function dilate(m, w, h, n) {
+export function dilate(m, w, h, n) {
   const out = new Uint8Array(m), disk = [];
   for (let dy = -n; dy <= n; dy++) for (let dx = -n; dx <= n; dx++)
     if (dx * dx + dy * dy <= n * n + 0.5) disk.push([dx, dy]);
@@ -99,7 +99,7 @@ function dilate(m, w, h, n) {
   return out;
 }
 
-function erode(m, w, h, n) {
+export function erode(m, w, h, n) {
   const inv = new Uint8Array(m.length);
   for (let i = 0; i < m.length; i++) inv[i] = m[i] ? 0 : 1;
   const grown = dilate(inv, w, h, n);
@@ -222,7 +222,7 @@ function fitMask(m, lw, lh, ox, oy, grow, sw) {
 }
 
 // Zhang-Suen thinning, in place.
-function thin(m, w, h) {
+export function thin(m, w, h) {
   const idx = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : m[y * w + x]);
   let changed = true;
   while (changed) {
@@ -248,7 +248,7 @@ function thin(m, w, h) {
 }
 
 // Walk a 1px skeleton into point paths.
-function skeletonPaths(m, w, h) {
+export function skeletonPaths(m, w, h) {
   const nbrs = p => {
     const x = p % w, y = (p - x) / w, out = [];
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
@@ -278,7 +278,7 @@ function skeletonPaths(m, w, h) {
   return paths.map(path => path.map(p => ({ x: (p % w) + 0.5, y: Math.floor(p / w) + 0.5 })));
 }
 
-function removeSmallComponents(m, w, h, min) {
+export function removeSmallComponents(m, w, h, min) {
   const seen = new Uint8Array(w * h);
   for (let s = 0; s < w * h; s++) {
     if (!m[s] || seen[s]) continue;

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { traceImage, simplify } from '../shape-tracer/trace.js';
 import { rasterize } from '../shape-tracer/raster.js';
 import { toPhaserCode } from '../shape-tracer/codegen.js';
+import { cleanLines } from '../shape-tracer/clean.js';
 
 // White RGBA canvas with a paint(x, y) -> boolean ink predicate.
 function image(w, h, ink) {
@@ -109,4 +110,61 @@ test('codegen emits w/h-relative Phaser calls', () => {
   assert.match(code, /gfx\.fillRect\(x \+ w \* 0, y \+ h \* 0, w \* 1, h \* 1\);/);
   assert.match(code, /gfx\.fillEllipse\(x \+ w \* 0\.5, y \+ h \* 0\.5, w \* 0\.5, h \* 1\);/);
   assert.doesNotMatch(code, /strokeEllipse/);
+});
+
+// Photo-like version of an ink predicate: grey strokes, light falloff across
+// the page, deterministic grain.
+function photo(w, h, ink) {
+  const data = new Uint8ClampedArray(w * h * 4);
+  let seed = 3;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const light = 0.55 + 0.45 * x / w;
+    const v = ((ink(x + 0.5, y + 0.5) ? 0.45 : 1) * light + (rnd() - 0.5) * 0.12) * 255;
+    data.set([v, v * 0.95, v * 0.88, 255], (y * w + x) * 4);
+  }
+  return { data, w, h };
+}
+
+// The synthetic grain is heavier than a phone photo's: use a lower Ink, as a
+// user would with the slider.
+test('cleanLines turns an unevenly lit, grainy rectangle into one clean rect', () => {
+  const p = photo(160, 120, ring(rectIn(20, 20, 140, 100), rectIn(24, 24, 136, 96)));
+  const clean = cleanLines(p.data, p.w, p.h, { ink: 190 });
+  const pure = [...clean].every((v, i) => i % 4 === 3 ? v === 255 : v === 0 || v === 255);
+  assert.ok(pure, 'output is black on white only');
+  const shapes = traceImage(clean, p.w, p.h).shapes;
+  assert.equal(shapes.length, 1, shapes.map(s => s.type).join());
+  assert.equal(shapes[0].type, 'rect');
+  assert.ok(Math.abs(shapes[0].x - 20) <= 2 && Math.abs(shapes[0].w - 120) <= 3, `${shapes[0].x} ${shapes[0].w}`);
+});
+
+test('cleanLines draws lines at the requested width and drops specks', () => {
+  const p = photo(120, 60, (x, y) => (y > 28 && y < 34 && x > 10 && x < 110) || (Math.hypot(x - 60, y - 50) < 1.2));
+  const w = p.w, clean = cleanLines(p.data, p.w, p.h, { ink: 190, lineWidth: 3 });
+  const inkAt = (x, y) => clean[(y * w + x) * 4] === 0;
+  let col = 0;
+  for (let y = 0; y < p.h; y++) col += inkAt(60, y) ? 1 : 0;
+  assert.equal(col, 3, 'line is 3px thick');
+  for (let y = 44; y < 56; y++) for (let x = 56; x < 64; x++) assert.ok(!inkAt(x, y), 'speck removed');
+});
+
+test('cleanLines erases hand-drawn wobble: wobbly circle -> circle, wobbly stroke -> straight line', () => {
+  const p = photo(140, 80, (x, y) => {
+    const t = Math.atan2(y - 40, x - 40), r = 22 + 1.2 * Math.sin(5 * t);
+    const onCircle = Math.abs(Math.hypot(x - 40, y - 40) - r) < 1.6;
+    const onLine = x > 80 && x < 130 && Math.abs(y - (40 + 1.2 * Math.sin(x / 3))) < 1.6;
+    return onCircle || onLine;
+  });
+  const clean = cleanLines(p.data, p.w, p.h, { ink: 190, lineWidth: 1 });
+  const inkAt = (x, y) => clean[(y * p.w + x) * 4] === 0;
+  // The redrawn line is exactly one row: straight.
+  const rows = new Set();
+  for (let x = 85; x < 125; x++) for (let y = 30; y < 50; y++) if (inkAt(x, y)) rows.add(y);
+  assert.equal(rows.size, 1, `line rows ${[...rows]}`);
+  // Every circle pixel sits on one radius (+-1).
+  const radii = [];
+  for (let y = 0; y < p.h; y++) for (let x = 0; x < 75; x++) if (inkAt(x, y)) radii.push(Math.hypot(x + 0.5 - 40, y + 0.5 - 40));
+  const span = Math.max(...radii) - Math.min(...radii);
+  assert.ok(span <= 2, `radius span ${span.toFixed(2)}`);
 });
