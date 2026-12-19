@@ -183,3 +183,15 @@ button.secondary:hover {
 .mode-btn + .mode-btn {
   border-left: 1px solid #333;
 }
+
+.nav-link {
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: #888;
+  text-decoration: none;
+  margin-left: 0.75rem;
+}
+
+.nav-link:hover {
+  color: #ccc;
+}
